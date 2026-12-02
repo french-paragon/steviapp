@@ -64,6 +64,15 @@ public:
     template <int nDim>
     bool setupPipeline(Multidim::Array<T,nDim> const& img1Data, Multidim::Array<T,nDim> const& img2Data,
                        std::vector<int> const& img1Scales = {0}, std::vector<int> const& img2Scales = {0}) {
+        return setupMaskPipeline(img1Data, Multidim::Array<bool,2>(),
+                                 img2Data, Multidim::Array<bool,2>(),
+                                 img1Scales, img2Scales);
+    }
+
+    template <int nDim>
+    bool setupMaskPipeline(Multidim::Array<T,nDim> const& img1Data, Multidim::Array<bool,2> const& mask1,
+                           Multidim::Array<T,nDim> const& img2Data, Multidim::Array<bool,2> const& mask2,
+                           std::vector<int> const& img1Scales = {0}, std::vector<int> const& img2Scales = {0}) {
 
         static_assert(nDim == 2 or nDim == 3, "only grayscale or colored images are supported");
 
@@ -141,6 +150,9 @@ public:
         _img1Views = std::vector<Multidim::Array<T,3>>(nScalesLevel1);
         _img2Views = std::vector<Multidim::Array<T,3>>(nScalesLevel2);
 
+        _img1Masks = std::vector<Multidim::Array<bool,2>>(nScalesLevel1);
+        _img2Masks = std::vector<Multidim::Array<bool,2>>(nScalesLevel2);
+
         if constexpr (nDim == 2) {
             typename Multidim::Array<T,3, Multidim::ConstView>::ShapeBlock img1Shape{img1Data.shape()[0], img1Data.shape()[1], 1};
             typename Multidim::Array<T,3, Multidim::ConstView>::ShapeBlock img1Strides{img1Data.strides()[0], img1Data.strides()[1], 1};
@@ -164,6 +176,17 @@ public:
             _img2Views[0] = Multidim::Array<T,3>(dataPtr2, img2Data.shape(), img2Data.strides(), manageMemory);
         }
 
+        _img1Masks[0] = Multidim::Array<bool,2>();
+        _img2Masks[0] = Multidim::Array<bool,2>();
+
+        if (!mask1.empty()) {
+            _img1Masks[0] = mask1;
+        }
+
+        if (!mask2.empty()) {
+            _img2Masks[0] = mask2;
+        }
+
         //build the multi scale view
         StereoVision::Interpolation::DownSampleWindows downSamplingWindow(2);
 
@@ -172,10 +195,12 @@ public:
 
         for (int i = 1; i < nScalesLevel1; i++) {
             _img1Views[i] = StereoVision::Interpolation::averagePoolingDownsample<Tin,Tout>(_img1Views[i-1], downSamplingWindow);
+            _img1Masks[i] = StereoVision::Interpolation::maxPoolingDownsample<bool,bool>(_img1Masks[i-1], downSamplingWindow);
         }
 
         for (int i = 1; i < nScalesLevel2; i++) {
             _img2Views[i] = StereoVision::Interpolation::averagePoolingDownsample<Tin,Tout>(_img2Views[i-1], downSamplingWindow);
+            _img2Masks[i] = StereoVision::Interpolation::maxPoolingDownsample<bool,bool>(_img2Masks[i-1], downSamplingWindow);
         }
 
         return true;
@@ -473,6 +498,9 @@ protected:
     std::vector<Multidim::Array<T,3>> _img1Views;
     std::vector<Multidim::Array<T,3>> _img2Views;
 
+    std::vector<Multidim::Array<bool,2>> _img1Masks;
+    std::vector<Multidim::Array<bool,2>> _img2Masks;
+
 };
 
 /*!
@@ -496,6 +524,8 @@ template<typename T,
 class ModularSparseMatchingPipeline : public SparseMatchingPipeline<T> {
 
 public:
+
+    using CallBack = std::function<void(ModularSparseMatchingPipeline&)>;
 
     ModularSparseMatchingPipeline(CornerModuleT* cornerModule,
                                   MatcherModuleT* matcherModule,
@@ -597,9 +627,77 @@ public:
         _inlierModule = newInlierModule;
     }
 
+    void registerBeforeImageCornersCallback(CallBack const& callback) {
+        _imagesCornersAboutToStartCallbacks.push_back(callback);
+    }
+
+    void clearBeforeImageCornersCallbacks() {
+        _imagesCornersAboutToStartCallbacks.clear();
+    }
+
+    void registerAfterImageCornersCallback(CallBack const& callback) {
+        _imagesCornersDetectedCallbacks.push_back(callback);
+    }
+
+    void clearAfterImageCornersCallbacks() {
+        _imagesCornersDetectedCallbacks.clear();
+    }
+
+    void registerBeforeMatchingCallback(CallBack const& callback) {
+        _matchingAboutToStartCallbacks.push_back(callback);
+    }
+
+    void clearBeforeMatchingCallbacks() {
+        _matchingAboutToStartCallbacks.clear();
+    }
+
+    void registerAfterMatchingCallback(CallBack const& callback) {
+        _matchingEndedCallbacks.push_back(callback);
+    }
+
+    void clearAfterMatchingCallbacks() {
+        _matchingEndedCallbacks.clear();
+    }
+
+    void registerBeforeRefineCallback(CallBack const& callback) {
+        _refineAboutToStartCallbacks.push_back(callback);
+    }
+
+    void clearBeforeRefineCallbacks() {
+        _refineAboutToStartCallbacks.clear();
+    }
+
+    void registerAfterRefineCallback(CallBack const& callback) {
+        _refineEndedCallbacks.push_back(callback);
+    }
+
+    void clearAfterRefineCallbacks() {
+        _refineEndedCallbacks.clear();
+    }
+
+    void registerBeforeInliersCallback(CallBack const& callback) {
+        _inliersAboutToStartCallbacks.push_back(callback);
+    }
+
+    void clearBeforeInliersCallbacks() {
+        _inliersAboutToStartCallbacks.clear();
+    }
+
+    void registerAfterInliersCallback(CallBack const& callback) {
+        _inliersEndedCallbacks.push_back(callback);
+    }
+
+    void clearAfterInliersCallbacks() {
+        _inliersEndedCallbacks.clear();
+    }
+
 protected:
 
     bool detectCornersImpl() override {
+
+        for (CallBack const& callback : _imagesCornersAboutToStartCallbacks) {
+            callback(*this);
+        }
 
         SparseMatchingPipeline<T>::_corners1 = std::vector<std::array<float, 2>>();
         SparseMatchingPipeline<T>::_corners2 = std::vector<std::array<float, 2>>();
@@ -611,8 +709,14 @@ protected:
             int scale1 = SparseMatchingPipeline<T>::scalingFromLevel(scaleLevel[0]);
             int scale2 = SparseMatchingPipeline<T>::scalingFromLevel(scaleLevel[1]);
 
-            std::vector<std::array<float, 2>> corners1 = _cornerModule->detectCorners(SparseMatchingPipeline<T>::_img1Views[scaleLevel[0]]);
-            std::vector<std::array<float, 2>> corners2 = _cornerModule->detectCorners(SparseMatchingPipeline<T>::_img2Views[scaleLevel[1]]);
+            auto& img1 = SparseMatchingPipeline<T>::_img1Views[scaleLevel[0]];
+            auto& img2 = SparseMatchingPipeline<T>::_img2Views[scaleLevel[1]];
+
+            auto& mask1 = SparseMatchingPipeline<T>::_img1Masks[scaleLevel[0]];
+            auto& mask2 = SparseMatchingPipeline<T>::_img2Masks[scaleLevel[1]];
+
+            std::vector<std::array<float, 2>> corners1 = _cornerModule->detectCorners(img1, mask1);
+            std::vector<std::array<float, 2>> corners2 = _cornerModule->detectCorners(img2, mask2);
 
             SparseMatchingPipeline<T>::_cornersIm1PerScales[i] = corners1.size();
             SparseMatchingPipeline<T>::_cornersIm2PerScales[i] = corners2.size();
@@ -632,9 +736,17 @@ protected:
             }
         }
 
+        for (CallBack const& callback : _imagesCornersDetectedCallbacks) {
+            callback(*this);
+        }
+
         return true;
     }
     bool matchCornersImpl() override {
+
+        for (CallBack const& callback : _matchingAboutToStartCallbacks) {
+            callback(*this);
+        }
 
         SparseMatchingPipeline<T>::_assignements = std::vector<std::array<int,2>>();
 
@@ -660,12 +772,21 @@ protected:
 
         }
 
+        for (CallBack const& callback : _matchingEndedCallbacks) {
+            callback(*this);
+        }
+
         return true;
     }
     bool refineMatchedCornersImpl() override {
         if (_refineModule == nullptr) {
             return true; //refine module is not mandatory
         }
+
+        for (CallBack const& callback : _refineAboutToStartCallbacks) {
+            callback(*this);
+        }
+
         bool ok =
             _refineModule->refineMatchedPositions(
             SparseMatchingPipeline<T>::_assignements,
@@ -676,9 +797,18 @@ protected:
             SparseMatchingPipeline<T>::_cornersIm1PerScales,
             SparseMatchingPipeline<T>::_corners2);
 
+        for (CallBack const& callback : _refineEndedCallbacks) {
+            callback(*this);
+        }
+
         return ok;
     }
     bool filterInliersImpl() override {
+
+        for (CallBack const& callback : _inliersAboutToStartCallbacks) {
+            callback(*this);
+        }
+
         SparseMatchingPipeline<T>::_inliers =
             _inlierModule->getInliers(
             SparseMatchingPipeline<T>::_assignements,
@@ -688,6 +818,11 @@ protected:
             SparseMatchingPipeline<T>::_img2Views,
             SparseMatchingPipeline<T>::_cornersIm1PerScales,
             SparseMatchingPipeline<T>::_corners2);
+
+        for (CallBack const& callback : _inliersEndedCallbacks) {
+            callback(*this);
+        }
+
         return true;
     }
 
@@ -695,6 +830,15 @@ protected:
     MatcherModuleT* _matcherModule;
     RefineModuleT* _refineModule;
     InlierModuleT* _inlierModule;
+
+    QVector<CallBack> _imagesCornersAboutToStartCallbacks;
+    QVector<CallBack> _imagesCornersDetectedCallbacks;
+    QVector<CallBack> _matchingAboutToStartCallbacks;
+    QVector<CallBack> _matchingEndedCallbacks;
+    QVector<CallBack> _refineAboutToStartCallbacks;
+    QVector<CallBack> _refineEndedCallbacks;
+    QVector<CallBack> _inliersAboutToStartCallbacks;
+    QVector<CallBack> _inliersEndedCallbacks;
 };
 
 template<typename T>
@@ -739,7 +883,8 @@ public:
 
     }
 
-    virtual std::vector<std::array<float, 2>> detectCorners(Multidim::Array<T,3, Multidim::ConstView> const& img) = 0;
+    virtual std::vector<std::array<float, 2>> detectCorners(Multidim::Array<T,3, Multidim::ConstView> const& img,
+                                                            Multidim::Array<bool,2, Multidim::ConstView> const& mask = Multidim::Array<bool,2, Multidim::ConstView>()) = 0;
 };
 
 template<typename T>
@@ -756,14 +901,17 @@ public:
 
     }
 
-    std::vector<std::array<float, 2>> detectCorners(Multidim::Array<T,3, Multidim::ConstView> const& img) override {
+    std::vector<std::array<float, 2>> detectCorners(Multidim::Array<T,3, Multidim::ConstView> const& img,
+                                                    Multidim::Array<bool,2, Multidim::ConstView> const& mask) override {
 
         Multidim::Array<T, 2> scoreData = StereoVision::SparseMatching::windowedHarrisCornerScore(img, _lpRadius, 0, batchDim);
 
+        T unmaskedVal = -1;
         T threshold = 0;
 
         std::vector<std::array<float, 2>> corners =
             StereoVision::SparseMatching::nonLocalMaximumPointSelection(Multidim::Array<T, 2, Multidim::ConstView>(scoreData),
+                                                      mask,
                                                       _nonMaxSupprRadius,
                                                       threshold,
                                                       _maxNCorners);
@@ -964,10 +1112,6 @@ public:
         _patchRadius = radius;
     }
 
-    void setNSamples(int n) {
-        _nSamples = n;
-    }
-
 protected:
 
     int _patchRadius;
@@ -1103,6 +1247,10 @@ public:
         });
 
         return ret;
+    }
+
+    void setPatchRadius(int radius) {
+        _patchRadius = radius;
     }
 
     void setNMatches(int n) {

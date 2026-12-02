@@ -394,6 +394,9 @@ void CornerMatchingEditor::commitImageSelection() {
     auto& leftImgData = _availableImgsData[leftIdx];
     auto& rightImgData = _availableImgsData[rightIdx];
 
+    _imgHolder1 = leftImgData;
+    _imgHolder2 = rightImgData;
+
     setImageData(leftImgData->imgData, leftImgData->blackLevel, leftImgData->whiteLevel,
                  rightImgData->imgData, rightImgData->blackLevel, rightImgData->whiteLevel);
     setMatchBuilders(leftImgData->matchBuilder, rightImgData->matchBuilder);
@@ -592,7 +595,8 @@ void CornerMatchingEditor::compute() {
         return;
     }
 
-    _matchingPipeline->setupPipeline(_imgData1, _imgData2);
+    _matchingPipeline->setupMaskPipeline(_imgData1, _imgHolder1->base_mask,
+                                         _imgData2, _imgHolder2->base_mask);
 
     bool verbose = true;
     _matchingPipeline->runAllSteps(verbose);

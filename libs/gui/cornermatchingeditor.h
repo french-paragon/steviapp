@@ -45,7 +45,8 @@ public:
 
         }
 
-        virtual std::vector<std::array<float, 2>> detectCorners(Multidim::Array<ComputeType,3, Multidim::ConstView> const& img) = 0;
+        virtual std::vector<std::array<float, 2>> detectCorners(Multidim::Array<ComputeType,3, Multidim::ConstView> const& img,
+                                                                Multidim::Array<bool,2, Multidim::ConstView> const& mask) = 0;
         virtual QWidget* getConfigurationWidget(QWidget* parent) = 0;
     };
 
@@ -58,8 +59,9 @@ public:
         {
 
         }
-        virtual std::vector<std::array<float, 2>> detectCorners(Multidim::Array<ComputeType,3, Multidim::ConstView> const& img) override {
-            return BaseDetector::detectCorners(img);
+        virtual std::vector<std::array<float, 2>> detectCorners(Multidim::Array<ComputeType,3, Multidim::ConstView> const& img,
+                                                                Multidim::Array<bool,2, Multidim::ConstView> const& mask) override {
+            return BaseDetector::detectCorners(img, mask);
         }
     };
 
@@ -116,11 +118,23 @@ public:
                       MatchBuilder* matchBuilder,
                       float blackLevel,
                       float whiteLevel) {
+        addMaskedImageData(name, imgData, Multidim::Array<bool, 2>(), matchBuilder, blackLevel, whiteLevel);
+    }
+
+    template<typename T, typename M>
+    void addMaskedImageData(QString const& name,
+                      T && imgData,
+                      M && mask,
+                      MatchBuilder* matchBuilder,
+                      float blackLevel,
+                      float whiteLevel) {
         static_assert(std::is_same_v<std::remove_cv_t<std::remove_reference_t<T>>,Multidim::Array<float, 3>>, "Image data must be a raster array");
+        static_assert(std::is_same_v<std::remove_cv_t<std::remove_reference_t<M>>,Multidim::Array<bool, 2>>, "Image mask must be a boolean array");
 
         ImageDataHolder* dataHolder = new ImageDataHolder();
         dataHolder->name = name;
         dataHolder->imgData = std::forward<T>(imgData); //perfect forwarding
+        dataHolder->base_mask = std::forward<M>(mask); //perfect forwarding
         dataHolder->matchBuilder = matchBuilder;
         dataHolder->blackLevel = blackLevel;
         dataHolder->whiteLevel = whiteLevel;
@@ -166,6 +180,7 @@ protected:
         ~ImageDataHolder();
         QString name;
         Multidim::Array<float, 3> imgData;
+        Multidim::Array<bool, 2> base_mask;
         MatchBuilder* matchBuilder;
         float blackLevel;
         float whiteLevel;
@@ -198,6 +213,9 @@ protected:
 
     bool _nextSideToAddToIsRight;
     QVector<ImageDataHolder*> _availableImgsData;
+
+    ImageDataHolder* _imgHolder1;
+    ImageDataHolder* _imgHolder2;
 
     Multidim::Array<float, 3> _imgData1;
     Multidim::Array<float, 3> _imgData2;
