@@ -12,6 +12,7 @@
 #include "imagewidget.h"
 
 #include "gui/imagedisplayoverlays/labelledpointsoverlay.h"
+#include "gui/imagedisplayoverlays/polygonoverlay.h"
 
 #include "datablocks/correspondencesset.h"
 
@@ -26,6 +27,10 @@
 #include <QCoreApplication>
 #include <QComboBox>
 #include <QCheckBox>
+#include <QMouseEvent>
+#include <QKeyEvent>
+#include <QMenu>
+#include <QAction>
 
 namespace SpaMat = StereoVision::SparseMatching;
 namespace Corr = StereoVision::Correlation;
@@ -245,19 +250,43 @@ CornerMatchingEditor::CornerMatchingEditor(QWidget *parent) :
     connect(_pointsOverlay1, &LabelledPointsOverlay::pointClicked, this, &CornerMatchingEditor::onPointClicked);
     connect(_pointsOverlay2, &LabelledPointsOverlay::pointClicked, this, &CornerMatchingEditor::onPointClicked);
 
+    _aoiOverlay1 = new PolygonOverlay(this);
+    _aoiOverlay2 = new PolygonOverlay(this);
+
+    _aoiOverlay1->setColor(QColor(255, 120, 10));
+    _aoiOverlay2->setColor(QColor(255, 120, 10));
+
+    _aoiOverlay1->setLineWidth(3);
+    _aoiOverlay2->setLineWidth(3);
+
     _imageDisplay1->setImage(_imageViewAdapter1);
     _imageDisplay1->addOverlay(_pointsOverlay1);
     _imageDisplay1->installEventFilter(_pointsOverlay1);
+    _imageDisplay1->addOverlay(_aoiOverlay1);
 
     _imageDisplay2->setImage(_imageViewAdapter2);
     _imageDisplay2->addOverlay(_pointsOverlay2);
     _imageDisplay2->installEventFilter(_pointsOverlay2);
+    _imageDisplay2->addOverlay(_aoiOverlay2);
 
     _imageDisplay1->setSizePolicy(QSizePolicy(QSizePolicy::Expanding, QSizePolicy::Expanding));
     _imageDisplay2->setSizePolicy(QSizePolicy(QSizePolicy::Expanding, QSizePolicy::Expanding));
 
+    _imageDisplay1->setContextMenuPolicy(Qt::CustomContextMenu);
+    _imageDisplay2->setContextMenuPolicy(Qt::CustomContextMenu);
+
+    connect(_imageDisplay1, &QWidget::customContextMenuRequested, this, [this] (QPoint const& pos) {
+        buildImageViewContextMenu(pos, _imageDisplay1);
+    });
+
+    connect(_imageDisplay2, &QWidget::customContextMenuRequested, this, [this] (QPoint const& pos) {
+        buildImageViewContextMenu(pos, _imageDisplay2);
+    });
+
     imagesAlignementLayout->addWidget(_imageDisplay1);
     imagesAlignementLayout->addWidget(_imageDisplay2);
+
+    _aoiDrawingTool = nullptr;
 
     verticalLayout->addLayout(imagesAlignementLayout);
 
@@ -595,8 +624,40 @@ void CornerMatchingEditor::compute() {
         return;
     }
 
-    _matchingPipeline->setupMaskPipeline(_imgData1, _imgHolder1->base_mask,
-                                         _imgData2, _imgHolder2->base_mask);
+    QVector<QPointF> aoi1 = _aoiOverlay1->getPointSet();
+    QVector<QPointF> aoi2 = _aoiOverlay2->getPointSet();
+
+    _img1PtDelta = QPointF(0,0);
+    MaskedImageExtractionData img1AoiData;
+
+    _img2PtDelta = QPointF(0,0);
+    MaskedImageExtractionData img2AoiData;
+
+    if (aoi1.size() >= 3) {
+        img1AoiData =
+            getMatchingDataWithAoi(_imgData1, _imgHolder1->base_mask, aoi1);
+        _img1PtDelta = img1AoiData.pointsDelta;
+    }
+
+    if (aoi2.size() >= 3) {
+        img2AoiData =
+            getMatchingDataWithAoi(_imgData2, _imgHolder2->base_mask, aoi2);
+        _img2PtDelta = img2AoiData.pointsDelta;
+    }
+
+    if (aoi1.size() >= 3 and aoi2.size() >= 3) {
+        _matchingPipeline->setupMaskPipeline(img1AoiData.img, img1AoiData.mask,
+                                             img2AoiData.img, img2AoiData.mask);
+    } else if (aoi1.size() >= 3) {
+        _matchingPipeline->setupMaskPipeline(img1AoiData.img, img1AoiData.mask,
+                                             _imgData2, _imgHolder2->base_mask);
+    } else if (aoi2.size() >= 3) {
+        _matchingPipeline->setupMaskPipeline(_imgData1, _imgHolder1->base_mask,
+                                             img2AoiData.img, img2AoiData.mask);
+    } else {
+        _matchingPipeline->setupMaskPipeline(_imgData1, _imgHolder1->base_mask,
+                                             _imgData2, _imgHolder2->base_mask);
+    }
 
     bool verbose = true;
     _matchingPipeline->runAllSteps(verbose);
@@ -647,8 +708,8 @@ void CornerMatchingEditor::compute() {
         auto& f1 = corners1[f1_idx];
         auto& f2 = corners2[f2_idx];
 
-        points1.push_back(QPointF(f1[1], f1[0]));
-        points2.push_back(QPointF(f2[1], f2[0]));
+        points1.push_back(QPointF(f1[1], f1[0]) + _img1PtDelta);
+        points2.push_back(QPointF(f2[1], f2[0]) + _img2PtDelta);
 
         if (inliers.contains(i)) {
             points1Colors.push_back(inlierColor);
@@ -683,6 +744,16 @@ void CornerMatchingEditor::writeCorrespondanceSet() {
 
     auto[uvs1, uvs2] = _matchingPipeline->filteredCorners();
 
+    for (std::array<float,2> & uv : uvs1) {
+        uv[0] += _img1PtDelta.y();
+        uv[1] += _img1PtDelta.x();
+    }
+
+    for (std::array<float,2> & uv : uvs2) {
+        uv[0] += _img2PtDelta.y();
+        uv[1] += _img2PtDelta.x();
+    }
+
     Project* project = activeProject();
 
     if (project == nullptr) {
@@ -702,6 +773,121 @@ void CornerMatchingEditor::writeCorrespondanceSet() {
 
 }
 
+void CornerMatchingEditor::buildImageViewContextMenu(QPoint const& pos,
+                                                     ImageWidget* imageDisplay) {
+
+    if (imageDisplay != _imageDisplay1 and
+        imageDisplay != _imageDisplay2) {
+        return;
+    }
+
+    PolygonOverlay* aoiOverlay;
+    if (imageDisplay == _imageDisplay1) {
+        aoiOverlay = _aoiOverlay1;
+    }
+    if (imageDisplay == _imageDisplay2) {
+        aoiOverlay = _aoiOverlay2;
+    }
+
+    QMenu menu;
+
+    QAction* setupAOI = menu.addAction(tr("Setup AOI"));
+    QAction* clearAOI = menu.addAction(tr("Clear AOI"));
+
+    connect(setupAOI, &QAction::triggered, this, [this, imageDisplay, aoiOverlay] () {
+        setupAoi(imageDisplay, aoiOverlay);
+    });
+
+    connect(clearAOI, &QAction::triggered, this, [this, aoiOverlay] () {
+        clearAoi(aoiOverlay);
+    });
+
+    menu.exec(imageDisplay->mapToGlobal(pos));
+}
+
+void CornerMatchingEditor::setupAoi(ImageWidget* imageDisplay, PolygonOverlay* aoiOverlay) {
+
+    if (_aoiDrawingTool != nullptr) { //tool is already active
+        return;
+    }
+
+    _aoiDrawingTool = new CornerMatchingEditorAreaOfInterestDrawingTool(this);
+    connect(_aoiDrawingTool, &QObject::destroyed, this, [this] () {
+        _aoiDrawingTool = nullptr;
+    });
+
+    _aoiDrawingTool->startDrawing(imageDisplay, aoiOverlay);
+
+}
+void CornerMatchingEditor::clearAoi(PolygonOverlay* aoiOverlay) {
+    if (aoiOverlay == nullptr) {
+        return;
+    }
+    aoiOverlay->setPointSet({});
+}
+
+CornerMatchingEditor::MaskedImageExtractionData CornerMatchingEditor::getMatchingDataWithAoi(
+    Multidim::Array<float, 3> const& img,
+    Multidim::Array<bool, 2> const& mask,
+    QVector<QPointF> const& aoi) {
+
+    MaskedImageExtractionData ret;
+
+    auto in_shape = img.shape();
+
+    QPointF range(0,0);
+    QPointF delta(in_shape[1],in_shape[0]);
+
+    for (QPointF const& pt : aoi) {
+        range.rx() = std::max(range.x(), pt.x());
+        range.ry() = std::max(range.y(), pt.y());
+
+        delta.rx() = std::min(delta.x(), pt.x());
+        delta.ry() = std::min(delta.y(), pt.y());
+    }
+
+    delta.rx() = std::max<double>(delta.x(), 0);
+    delta.ry() = std::max<double>(delta.y(), 0);
+
+    range.rx() = std::min<double>(range.x(), in_shape[1]);
+    range.ry() = std::min<double>(range.y(), in_shape[0]);
+
+    std::array<int,2> idxs0;
+    idxs0[0] = std::floor(delta.y());
+    idxs0[1] = std::floor(delta.x());
+
+
+    std::array<int,2> idxsl;
+    idxsl[0] = std::ceil(range.y());
+    idxsl[1] = std::ceil(range.x());
+
+    ret.pointsDelta = QPointF(idxs0[1], idxs0[0]);
+
+    ret.img = Multidim::Array<float,3>(idxsl[0] - idxs0[0], idxsl[1] - idxs0[1], in_shape[2]);
+    ret.mask = Multidim::Array<bool,2>(idxsl[0] - idxs0[0], idxsl[1] - idxs0[1]);
+
+    QPolygonF aoiPolygon(aoi);
+
+    #pragma omp parallel for
+    for (int i = idxs0[0]; i < idxsl[0]; i++) {
+        for (int j = idxs0[1]; j < idxsl[1]; j++) {
+            for (int c = 0; c < in_shape[2]; c++) {
+                ret.img.atUnchecked(i-idxs0[0], j-idxs0[1],c) =
+                    img.valueUnchecked(i,j,c);
+            }
+            bool maskVal = true;
+            if (!mask.empty()) {
+                maskVal = mask.valueOrAlt({i, j}, false);
+            }
+            QPointF pt(j,i);
+            maskVal = maskVal and aoiPolygon.containsPoint(pt, Qt::WindingFill);
+            ret.mask.atUnchecked(i-idxs0[0], j-idxs0[1]) = maskVal;
+        }
+    }
+
+    return ret;
+}
+
 CornerMatchingTestEditorFactory::CornerMatchingTestEditorFactory(QObject* parent) :
     EditorFactory(parent)
 {
@@ -716,6 +902,121 @@ QString CornerMatchingTestEditorFactory::itemClassName() const {
 }
 Editor* CornerMatchingTestEditorFactory::factorizeEditor(QWidget* parent) const {
     return new CornerMatchingEditor(parent);
+}
+
+CornerMatchingEditorAreaOfInterestDrawingTool::CornerMatchingEditorAreaOfInterestDrawingTool(CornerMatchingEditor* parent) :
+    QObject(parent) {
+
+}
+
+
+void CornerMatchingEditorAreaOfInterestDrawingTool::startDrawing(ImageWidget* target, PolygonOverlay* overlay) {
+    if (target == nullptr or overlay == nullptr) {
+        return;
+    }
+
+    _previous = overlay->getPointSet();
+    overlay->setPointSet({}); //reset the polygon to start a new one.
+    overlay->setClosed(false);
+
+    target->installEventFilter(this);
+
+    _mouseTrackingPreviousState = target->hasMouseTracking();
+    target->setMouseTracking(true);
+
+    _overlay = overlay;
+    _target = target;
+
+}
+
+bool CornerMatchingEditorAreaOfInterestDrawingTool::eventFilter(QObject *watched, QEvent *event) {
+
+    if (event->type() == QEvent::MouseMove) {
+        QMouseEvent* e = static_cast<QMouseEvent*>(event);
+        mouseMoved(e->pos());
+        return true;
+    }
+
+    if (event->type() == QEvent::MouseButtonDblClick) {
+        QMouseEvent* e = static_cast<QMouseEvent*>(event);
+        closeAndExit();
+        return true;
+    }
+
+    if (event->type() == QEvent::MouseButtonRelease) {
+        QMouseEvent* e = static_cast<QMouseEvent*>(event);
+
+        if (e->modifiers() == Qt::NoModifier and e->button() == Qt::LeftButton) {
+            addPoint(e->pos());
+            return true;
+        } else {
+            return true;
+        }
+    }
+
+    if (event->type() == QEvent::KeyPress) {
+        QKeyEvent* e = static_cast<QKeyEvent*>(event);
+
+        if (e->modifiers() == Qt::NoModifier and e->key() == Qt::Key_Escape) {
+            cancelAndExit();
+            return true;
+        }
+
+        if (e->modifiers() == Qt::NoModifier and e->key() == Qt::Key_Enter) {
+            closeAndExit();
+            return true;
+        }
+    }
+
+    return false;
+}
+
+void CornerMatchingEditorAreaOfInterestDrawingTool::cancelAndExit() {
+
+    if (_target != nullptr) {
+        _target->removeEventFilter(this);
+        _target->setMouseTracking(_mouseTrackingPreviousState);
+    }
+
+    if (_overlay == nullptr) {
+        return;
+    }
+    _overlay->setPointSet(_previous);
+    _overlay->setClosed(true);
+
+    deleteLater();
+}
+void CornerMatchingEditorAreaOfInterestDrawingTool::closeAndExit() {
+
+    if (_target != nullptr) {
+        _target->removeEventFilter(this);
+        _target->setMouseTracking(_mouseTrackingPreviousState);
+    }
+
+    if (_overlay == nullptr) {
+        return;
+    }
+    _overlay->removeLastPoint();
+    _overlay->setClosed(true);
+
+    deleteLater();
+
+}
+void CornerMatchingEditorAreaOfInterestDrawingTool::addPoint(QPoint const& clickPos) {
+    if (_target == nullptr or _overlay == nullptr) {
+        return;
+    }
+
+    _overlay->appendPoint(_target->widgetToImageCoordinates(clickPos));
+
+}
+void CornerMatchingEditorAreaOfInterestDrawingTool::mouseMoved(const QPoint &movePos) {
+    if (_target == nullptr or _overlay == nullptr) {
+        return;
+    }
+
+    _overlay->replaceLastPoint(_target->widgetToImageCoordinates(movePos));
+
 }
 
 } // namespace StereoVisionApp

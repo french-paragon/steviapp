@@ -21,6 +21,9 @@ namespace StereoVisionApp {
 
 class ImageWidget;
 class LabelledPointsOverlay;
+class PolygonOverlay;
+
+class CornerMatchingEditorAreaOfInterestDrawingTool;
 
 /*!
  * \brief The CornerMatchingEditor class is meant to do sparse matching of features between rasters.
@@ -196,6 +199,21 @@ protected:
 
     void setDisplayAdapter();
 
+    void buildImageViewContextMenu(QPoint const& pos, ImageWidget* imageDisplay);
+
+    void setupAoi(ImageWidget* imageDisplay, PolygonOverlay* aoiOverlay);
+    void clearAoi(PolygonOverlay* aoiOverlay);
+
+    struct MaskedImageExtractionData {
+        Multidim::Array<float, 3> img;
+        Multidim::Array<bool, 2> mask;
+        QPointF pointsDelta;
+    };
+
+    MaskedImageExtractionData getMatchingDataWithAoi(Multidim::Array<float, 3> const& img,
+                                                     Multidim::Array<bool, 2> const& mask,
+                                                     QVector<QPointF> const& aoi);
+
     ImageWidget* _imageDisplay1;
     ImageWidget* _imageDisplay2;
 
@@ -207,6 +225,11 @@ protected:
 
     LabelledPointsOverlay* _pointsOverlay1;
     LabelledPointsOverlay* _pointsOverlay2;
+
+    PolygonOverlay* _aoiOverlay1;
+    PolygonOverlay* _aoiOverlay2;
+
+    CornerMatchingEditorAreaOfInterestDrawingTool* _aoiDrawingTool;
 
     QComboBox* _leftImageSelector;
     QComboBox* _rightImageSelector;
@@ -220,6 +243,9 @@ protected:
     Multidim::Array<float, 3> _imgData1;
     Multidim::Array<float, 3> _imgData2;
 
+
+    QPointF _img1PtDelta;
+    QPointF _img2PtDelta;
     MatchBuilder* _matchBuilder1;
     MatchBuilder* _matchBuilder2;
 
@@ -245,6 +271,45 @@ public:
     virtual QString itemClassName() const;
     virtual Editor* factorizeEditor(QWidget* parent) const;
 
+};
+
+
+/*!
+ * \brief The CornerMatchingEditorAreaOfInterestDrawingTool class serve as a tool to draw an area of interest in the corner matching editor
+ */
+class CornerMatchingEditorAreaOfInterestDrawingTool : public QObject {
+    Q_OBJECT
+public:
+
+    CornerMatchingEditorAreaOfInterestDrawingTool(CornerMatchingEditor* parent);
+
+    /*!
+     * \brief startDrawing initiate the drawing of the area of interest
+     * \param target the image widget where the drawing will be done
+     * \param overlay the overlay in charge of drawing the polygon
+     *
+     * This function will install the tool as an event filter of the widget,
+     * it will capture click events (without modifiers) and draw the polygon progresively.
+     * Double click cause the loop to be closes, right click cancel the last point.
+     *
+     * The tool also capture certain key press events, e.g. esc will cancel drawing the
+     * area, enter will close the loop and exit the tool.
+     */
+    void startDrawing(ImageWidget* target, PolygonOverlay* overlay);
+
+protected:
+
+    virtual bool eventFilter(QObject *watched, QEvent *event);
+
+    void cancelAndExit();
+    void closeAndExit();
+    void addPoint(const QPoint &clickPos);
+    void mouseMoved(const QPoint &movePos);
+
+    bool _mouseTrackingPreviousState;
+    QVector<QPointF> _previous;
+    ImageWidget* _target;
+    PolygonOverlay* _overlay;
 };
 
 } // namespace StereoVisionApp

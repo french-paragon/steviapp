@@ -7,6 +7,7 @@ set(LIB_SRC imagewidget.cpp
             imagedisplayoverlays/imagelandmarksoverlay.cpp
             imagedisplayoverlays/pointssetoverlay.cpp
             imagedisplayoverlays/labelledpointsoverlay.cpp
+            imagedisplayoverlays/polygonoverlay.cpp
             openGlDrawables/opengldrawablescenegrid.cpp
             openGlDrawables/opengldrawablelandmarkset.cpp
             openGlDrawables/opengldrawablecamerasset.cpp
@@ -116,6 +117,7 @@ set(LIB_HEADERS_IMGDISPOVERLAYS
     imagedisplayoverlays/imagelandmarksoverlay.h
     imagedisplayoverlays/pointssetoverlay.h
     imagedisplayoverlays/labelledpointsoverlay.h
+    imagedisplayoverlays/polygonoverlay.h
 )
 
 set(LIB_HEADERS_OPENGLDRAWABLES
