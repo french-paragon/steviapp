@@ -6,9 +6,11 @@ add_subdirectory(test_trajectory)
 add_subdirectory(test_functional_utils)
 add_subdirectory(test_uv_projectors)
 add_subdirectory(test_sba_solver)
-add_subdirectory(benchmark_sparse_covariance_estimator)
 add_subdirectory(test_test_utils)
 
 add_subdirectory(test_ins_preintegration)
+
+add_subdirectory(benchmark_sparse_covariance_estimator)
+add_subdirectory(benchmark_spherical_harmonics)
 
 add_subdirectory(demo_spherical_pinhole_costs)

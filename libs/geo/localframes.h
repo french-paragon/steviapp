@@ -90,7 +90,6 @@ static inline constexpr Eigen::Matrix<T,3,3> localFrame2ECEFFromGeo(std::array<T
     double scale = M_PI/180.0;
     T lat = latLonHeight[0];
     T lon = latLonHeight[1];
-    T h = latLonHeight[2];
     T sLat = sin(lat*T(scale));
     T cLat = cos(lat*T(scale));
     T sLon = sin(lon*T(scale));

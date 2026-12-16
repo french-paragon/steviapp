@@ -4,7 +4,11 @@
 #include <array>
 #include <math.h>
 #include <type_traits>
+#include <vector>
+
 #include "../utils/types_infos.h"
+
+#include "./earthGravitationModel.h"
 
 namespace StereoVisionApp {
 namespace Geo {
@@ -14,6 +18,23 @@ struct WGS84Ellipsoid {
     static constexpr double b = 6356752.314245;
     static constexpr double SemiMajorAxis = a;
     static constexpr double SemiMinorAxis = b;
+
+    static constexpr double harmonicsRadius = 6.37813700000000E+06;
+    static constexpr double harmonicsGM = 3.98600441800000E+14;
+
+    template <typename T>
+    static constexpr std::vector<typename GeopotentialSphericalHarmonicModel<T>::CoeffLine> sphericalHarmonicsCoefficients() {
+
+        return {
+            { 0, 0, 1.0000000000000000E+00, 0.0000000000000000E+00},
+                { 2, 0, -4.8416514379081534E-04, 0.0000000000000000E+00},
+                { 4, 0, 7.9030373351099313E-07, 0.0000000000000000E+00},
+                { 6, 0, -1.6872496115104215E-09, 0.0000000000000000E+00},
+                { 8, 0, 3.4605246839382397E-12, 0.0000000000000000E+00},
+                { 10, 0, -2.6500222574759337E-15, 0.0000000000000000E+00},
+                { 12, 0, -1.0846928576900018E-17, 0.0000000000000000E+00},
+            { 14, 0, 9.0352754965745238E-20, 0.0000000000000000E+00}};
+        }
 
     static constexpr double EquatorNormalGravity = 9.7803253359;
     static constexpr double PoleNormalGravity = 9.8321849378;
@@ -88,9 +109,20 @@ struct WGS84Ellipsoid {
 
     template <typename T>
     static inline constexpr std::array<T,3> gravityEcefModel(std::array<T,3> const& ECEF) {
-        double scale = M_PI/180.0;
 
         std::array<T,3> latLonHeight = Ecef2LatLonHeight(ECEF);
+        return gravityGeodetic(latLonHeight);
+    }
+    template <typename C_T>
+    static inline constexpr std::array<typename IndexableInfos<C_T>::ScalarT,3> gravityEcefModel(C_T const& ECEF) {
+        using T = typename IndexableInfos<C_T>::ScalarT;
+        return gravityEcefModel(std::array<T,3>{ECEF[0],ECEF[1],ECEF[2]});
+    }
+
+    template <typename T>
+    static inline constexpr std::array<T,3> gravityGeodetic(std::array<T,3> const& latLonHeight) {
+        double scale = M_PI/180.0;
+
         T lat = latLonHeight[0];
         T lon = latLonHeight[1];
         T h = latLonHeight[2];
@@ -125,9 +157,9 @@ struct WGS84Ellipsoid {
         return g;
     }
     template <typename C_T>
-    static inline constexpr std::array<typename IndexableInfos<C_T>::ScalarT,3> gravityEcefModel(C_T const& ECEF) {
+    static inline constexpr std::array<typename IndexableInfos<C_T>::ScalarT,3> gravityGeodetic(C_T const& geo) {
         using T = typename IndexableInfos<C_T>::ScalarT;
-        return gravityEcefModel(std::array<T,3>{ECEF[0],ECEF[1],ECEF[2]});
+        return gravityGeodetic(std::array<T,3>{geo[0],geo[1],geo[2]});
     }
 
 };

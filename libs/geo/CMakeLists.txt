@@ -6,7 +6,9 @@ set(LIB_HEADERS
     geoRaster.h
     terrainProjector.h
     localframes.h
-    wgs84.h)
+    wgs84.h
+    egm96.h
+    earthGravitationModel.h)
 
 add_library(
     ${GEO_LIB}
