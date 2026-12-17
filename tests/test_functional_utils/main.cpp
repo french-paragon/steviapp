@@ -4,6 +4,7 @@
 #include "sparsesolver/costfunctors/posedecoratorfunctors.h"
 #include "sparsesolver/costfunctors/gravityDecorators.h"
 #include "sparsesolver/costfunctors/stochasticprocessaggregator.h"
+#include "sparsesolver/costfunctors/latticeDecorator.h"
 
 #include <random>
 #include <time.h>
@@ -30,6 +31,8 @@ private Q_SLOTS:
     void testGravityDecorators();
 
     void testStochasticProcessAggregator();
+
+    void testLatticeInterpolatorDecorator();
 
 protected:
 
@@ -1094,6 +1097,168 @@ void TestFunctionalUtils::testStochasticProcessAggregator() {
     QCOMPARE(res[1],expected[1]);
     QCOMPARE(res[2],expected[2]);
 
+}
+
+
+
+template<int argSize, int posSize>
+struct IdentityWithPosArgFunctor {
+    IdentityWithPosArgFunctor() {
+
+    }
+
+    template <typename T>
+    bool operator()(T const* parameter, T const* pos, T* residuals) const {
+
+        for (int i = 0; i < argSize; i++) {
+            residuals[i] = parameter[i];
+        }
+
+        return true;
+    }
+
+};
+
+void TestFunctionalUtils::testLatticeInterpolatorDecorator() {
+
+    Multidim::Array<double, 2> test2DdenseScalarTensor(2,2);
+    test2DdenseScalarTensor.atUnchecked(0,0) = 0;
+    test2DdenseScalarTensor.atUnchecked(0,1) = 1;
+    test2DdenseScalarTensor.atUnchecked(1,0) = 2;
+    test2DdenseScalarTensor.atUnchecked(1,1) = 4;
+
+    std::array<double,1> scalarParam = {0};
+    std::array<double,3> vecParam = {0,0,0};
+
+    std::array<double,1> scalarResult = {0};
+    std::array<double,3> vecResult = {0,0,0};
+
+    constexpr int modifiedParamPos = 0;
+    constexpr int posParamPos = 1;
+
+    using CostScalar2D = StereoVisionApp::LatticeInterpolatedParameterDelta<
+        IdentityWithPosArgFunctor<1,2>,
+        Multidim::Array<double, 2>,
+        modifiedParamPos, posParamPos, 1>;
+
+    static_assert(CostScalar2D::Dimensions == 2, "Invalid lattice dimension for cost");
+    static_assert(CostScalar2D::posDimensions == 2, "Invalid position dimension for cost");
+    static_assert(CostScalar2D::nBatchDims == 0, "Invalid number of batch dimensions in lattice");
+
+    CostScalar2D costScalar2D(test2DdenseScalarTensor,
+                              Eigen::Matrix2d::Identity(),
+                              Eigen::Vector2d::Zero(),
+                              {0,0});
+
+
+    std::array<double,3> pos2d = {0.5,0.5};
+    costScalar2D(scalarParam.data(), pos2d.data(), scalarResult.data());
+    QCOMPARE(scalarResult[0], 1.75);
+
+    pos2d = {0.25,0.75};
+    costScalar2D(scalarParam.data(), pos2d.data(), scalarResult.data());
+    QCOMPARE(scalarResult[0], 1.4375);
+
+    pos2d = {0.,0.};
+    costScalar2D(scalarParam.data(), pos2d.data(), scalarResult.data());
+    QCOMPARE(scalarResult[0], 0.);
+
+    pos2d = {0.,1.};
+    costScalar2D(scalarParam.data(), pos2d.data(), scalarResult.data());
+    QCOMPARE(scalarResult[0], 1.);
+
+    pos2d = {1.,0.};
+    costScalar2D(scalarParam.data(), pos2d.data(), scalarResult.data());
+    QCOMPARE(scalarResult[0], 2.);
+
+    pos2d = {1.,1.};
+    costScalar2D(scalarParam.data(), pos2d.data(), scalarResult.data());
+    QCOMPARE(scalarResult[0], 4.);
+
+    using CostVec2D = StereoVisionApp::LatticeInterpolatedParameterDelta<
+        IdentityWithPosArgFunctor<3,2>,
+        Multidim::Array<double, 3>,
+        modifiedParamPos, posParamPos, 3>;
+
+    static_assert(CostVec2D::Dimensions == 3, "Invalid lattice dimension for cost");
+    static_assert(CostVec2D::posDimensions == 2, "Invalid position dimension for cost");
+    static_assert(CostVec2D::nBatchDims == 1, "Invalid number of batch dimensions in lattice");
+    static_assert(CostVec2D::LatticeParamBatchDim == 2, "Invalid batch param dim");
+
+    Multidim::Array<double, 3> test2DdenseVecTensor(2,2,3);
+    test2DdenseVecTensor.atUnchecked(0,0,0) = 0;
+    test2DdenseVecTensor.atUnchecked(0,1,0) = 0;
+    test2DdenseVecTensor.atUnchecked(1,0,0) = 1;
+    test2DdenseVecTensor.atUnchecked(1,1,0) = 1;
+
+    test2DdenseVecTensor.atUnchecked(0,0,1) = 0;
+    test2DdenseVecTensor.atUnchecked(0,1,1) = 1;
+    test2DdenseVecTensor.atUnchecked(1,0,1) = 0;
+    test2DdenseVecTensor.atUnchecked(1,1,1) = 1;
+
+    test2DdenseVecTensor.atUnchecked(0,0,2) = 0;
+    test2DdenseVecTensor.atUnchecked(0,1,2) = 0;
+    test2DdenseVecTensor.atUnchecked(1,0,2) = 0;
+    test2DdenseVecTensor.atUnchecked(1,1,2) = 0;
+
+    CostVec2D costVec2D(test2DdenseVecTensor,
+                        Eigen::Matrix2d::Identity(),
+                        Eigen::Vector2d::Zero(),
+                        {0,0});
+
+    pos2d = {0.5,0.5};
+    costVec2D(vecParam.data(), pos2d.data(), vecResult.data());
+    QCOMPARE(vecResult[0], 0.5);
+    QCOMPARE(vecResult[1], 0.5);
+    QCOMPARE(vecResult[2], 0.);
+
+    pos2d = {0.25,0.75};
+    costVec2D(vecParam.data(), pos2d.data(), vecResult.data());
+    QCOMPARE(vecResult[0], 0.25);
+    QCOMPARE(vecResult[1], 0.75);
+    QCOMPARE(vecResult[2], 0.);
+
+    pos2d = {0.25,0.25};
+    costVec2D(vecParam.data(), pos2d.data(), vecResult.data());
+    QCOMPARE(vecResult[0], 0.25);
+    QCOMPARE(vecResult[1], 0.25);
+    QCOMPARE(vecResult[2], 0.);
+
+    pos2d = {0.75,0.25};
+    costVec2D(vecParam.data(), pos2d.data(), vecResult.data());
+    QCOMPARE(vecResult[0], 0.75);
+    QCOMPARE(vecResult[1], 0.25);
+    QCOMPARE(vecResult[2], 0.);
+
+    pos2d = {0.75,0.75};
+    costVec2D(vecParam.data(), pos2d.data(), vecResult.data());
+    QCOMPARE(vecResult[0], 0.75);
+    QCOMPARE(vecResult[1], 0.75);
+    QCOMPARE(vecResult[2], 0.);
+
+    pos2d = {0.,0.};
+    costVec2D(vecParam.data(), pos2d.data(), vecResult.data());
+    QCOMPARE(vecResult[0], 0.);
+    QCOMPARE(vecResult[1], 0.);
+    QCOMPARE(vecResult[2], 0.);
+
+    pos2d = {1.,0.};
+    costVec2D(vecParam.data(), pos2d.data(), vecResult.data());
+    QCOMPARE(vecResult[0], 1.);
+    QCOMPARE(vecResult[1], 0.);
+    QCOMPARE(vecResult[2], 0.);
+
+    pos2d = {0.,1.};
+    costVec2D(vecParam.data(), pos2d.data(), vecResult.data());
+    QCOMPARE(vecResult[0], 0.);
+    QCOMPARE(vecResult[1], 1.);
+    QCOMPARE(vecResult[2], 0.);
+
+    pos2d = {1.,1.};
+    costVec2D(vecParam.data(), pos2d.data(), vecResult.data());
+    QCOMPARE(vecResult[0], 1.);
+    QCOMPARE(vecResult[1], 1.);
+    QCOMPARE(vecResult[2], 0.);
 }
 
 QTEST_MAIN(TestFunctionalUtils);

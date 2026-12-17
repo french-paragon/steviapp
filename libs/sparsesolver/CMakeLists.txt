@@ -112,6 +112,7 @@ set(LIB_HEADERS_COST_FUNCTORS
     costfunctors/fixedsizenormalprior.h
     costfunctors/gravityDecorators.h
     costfunctors/stochasticprocessaggregator.h
+    costfunctors/latticeDecorator.h
 )
 
 set(LIB_HEADERS_SBA_MODULES
@@ -134,6 +135,7 @@ add_library(
     ${LIB_HEADERS_SBA_MODULES}
     costfunctors/stochasticprocessaggregator.h
     stochasticsparsecovarianceestimator.h
+    costfunctors/latticeDecorator.h
 )
 
 target_link_libraries(${SOLVING_LIB} PRIVATE Qt${QT_VERSION_MAJOR}::Core)
